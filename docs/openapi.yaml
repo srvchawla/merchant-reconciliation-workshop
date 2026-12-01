@@ -1,0 +1,283 @@
+openapi: 3.0.3
+info:
+  title: Fake Merchant Reconciliation Workshop API
+  version: 1.0.0
+  description: >-
+    Target contract for exercises 2-3, not a completed solution.
+    The starter implements health and merchant-scoped batch listing.
+    Authenticated create/detail requests deliberately return 501 until implemented.
+    Fake public demo tokens only; not production authentication.
+    All storage resets on restart. No external payment calls.
+servers:
+  - url: http://localhost:8080
+security:
+  - demoBearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Public starter health check
+      security: []
+      responses:
+        '200':
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [UP]
+  /api/batches:
+    get:
+      operationId: listBatches
+      summary: List only the authenticated merchant's seeded batches and source records
+      responses:
+        '200':
+          description: Complete source lists, including duplicates for validation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Batch'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/reconciliation-runs:
+    post:
+      operationId: createRun
+      summary: Create and store a run (starter returns 501)
+      description: >-
+        Creates a fresh run per successful request. Resolve ownership from the
+        server-side token mapping, never a caller merchant ID. Reject duplicate
+        references within either source list before storing anything. Exact
+        case-sensitive reference union, results sorted by reference, source
+        records preserved. Classify missing sides first, then currency mismatch,
+        then amount mismatch, otherwise matched. Discrepancies are not HTTP errors.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+            example:
+              batchId: batch-a
+      responses:
+        '201':
+          description: Stored run; batch-a has total 5, matched 1, discrepancies 4
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Duplicate reference within merchantRecords or providerRecords
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                code: DUPLICATE_REFERENCE
+                message: Duplicate reference within a source list
+        '501':
+          $ref: '#/components/responses/StarterStub'
+  /api/reconciliation-runs/{id}:
+    get:
+      operationId: getRun
+      summary: Retrieve a stored run owned by the authenticated merchant (starter returns 501)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Actual opaque ID returned by create, not a batch ID
+      responses:
+        '200':
+          description: Same stored run body as creation; owner only
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/StarterStub'
+components:
+  securitySchemes:
+    demoBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        FAKE public tokens: merchant-a-demo-token maps to merchant-a;
+        merchant-b-demo-token maps to merchant-b. Never use real credentials.
+  responses:
+    BadRequest:
+      description: Missing body, malformed JSON, or missing/null/empty/whitespace batchId
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: BAD_REQUEST
+            message: A nonblank batchId is required
+    Unauthorized:
+      description: Missing or invalid demo bearer token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: UNAUTHORIZED
+            message: A valid demo bearer token is required
+    NotFound:
+      description: Unknown and cross-merchant resources use the same code and message
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: NOT_FOUND
+            message: Resource not found
+    StarterStub:
+      description: Intentional starter behavior only; replace during exercise 2
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: NOT_IMPLEMENTED
+            message: Implement run creation in exercise 2
+  schemas:
+    Payment:
+      type: object
+      required: [reference, currency, amountMinor]
+      properties:
+        reference:
+          type: string
+          description: Exact case-sensitive reference; no fuzzy matching or normalization
+          example: PAY-101
+        currency:
+          type: string
+          example: USD
+        amountMinor:
+          type: integer
+          format: int64
+          description: Integer minor units, never floating point; no multi-currency summation
+          example: 10000
+    Batch:
+      type: object
+      required: [id, merchantId, merchantRecords, providerRecords]
+      properties:
+        id:
+          type: string
+          example: batch-a
+        merchantId:
+          type: string
+          example: merchant-a
+        merchantRecords:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+        providerRecords:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+    CreateRunRequest:
+      type: object
+      required: [batchId]
+      properties:
+        batchId:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          example: batch-a
+    Result:
+      type: object
+      required: [reference, status, merchantRecord, providerRecord]
+      properties:
+        reference:
+          type: string
+        status:
+          type: string
+          enum: [MATCHED, AMOUNT_MISMATCH, MISSING_PROVIDER, MISSING_MERCHANT, CURRENCY_MISMATCH]
+        merchantRecord:
+          $ref: '#/components/schemas/NullablePayment'
+        providerRecord:
+          $ref: '#/components/schemas/NullablePayment'
+    NullablePayment:
+      type: object
+      nullable: true
+      description: Original source payment, or null when that side is absent
+      required: [reference, currency, amountMinor]
+      properties:
+        reference:
+          $ref: '#/components/schemas/Payment/properties/reference'
+        currency:
+          $ref: '#/components/schemas/Payment/properties/currency'
+        amountMinor:
+          $ref: '#/components/schemas/Payment/properties/amountMinor'
+    Summary:
+      type: object
+      description: >-
+        total equals results length and matched plus discrepancies.
+        discrepancies equals amountMismatch plus missingProvider plus
+        missingMerchant plus currencyMismatch. Counts only, not monetary sums.
+      required: [total, matched, discrepancies, amountMismatch, missingProvider, missingMerchant, currencyMismatch]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        matched:
+          type: integer
+          minimum: 0
+        discrepancies:
+          type: integer
+          minimum: 0
+        amountMismatch:
+          type: integer
+          minimum: 0
+        missingProvider:
+          type: integer
+          minimum: 0
+        missingMerchant:
+          type: integer
+          minimum: 0
+        currencyMismatch:
+          type: integer
+          minimum: 0
+    Run:
+      type: object
+      required: [id, batchId, summary, results]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: '^[A-Za-z0-9_-]+$'
+          description: Opaque URL-safe identifier; store owner internally
+        batchId:
+          type: string
+        summary:
+          $ref: '#/components/schemas/Summary'
+        results:
+          type: array
+          description: One per unique reference in both sources, sorted by reference
+          items:
+            $ref: '#/components/schemas/Result'
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string

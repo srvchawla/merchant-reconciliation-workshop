@@ -1,0 +1,13 @@
+{
+  "name": "Reconciliation Java 17",
+  "image": "mcr.microsoft.com/devcontainers/java:1-17-bookworm",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "Fake reconciliation API",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "./mvnw -B test",
+  "remoteUser": "vscode"
+}
